@@ -4,7 +4,8 @@
 # 1. While the service still runs: refuses a checkout with local changes and fast-forwards it to
 #    origin/$DEPOT_BRANCH (skipped with DEPOT_NO_PULL=1, e.g. to redeploy a rolled-back commit).
 # 2. Stops the service, copies the database to the backup directory, runs `npm ci`, removes `.next`
-#    and builds. The migrations run when the service starts (scripts/start.sh).
+#    and builds non-interactively (see build_app). The migrations run when the service starts
+#    (scripts/start.sh).
 # 3. Starts the service, waits for it to answer and checks that an anonymous request is redirected
 #    to /login, i.e. the login gate is live. Otherwise the service is stopped again.
 # Any failure exits non-zero and leaves the service stopped: a half-finished build could serve pages
@@ -55,10 +56,18 @@ main() {
   backup_database
   step "Install dependencies (npm ci)" npm ci
   step "Remove previous build (.next)" rm -rf .next
-  step "Build (npm run build)" npm run build
+  step "Build (npm run build)" build_app
   step "Start service $SERVICE (runs pending migrations)" sudo -n systemctl start "$SERVICE"
   check_login_gate
   echo "==> Deployed $(git rev-parse --short HEAD); $SERVICE is running."
+}
+
+# `next build` shows an interactive "Upgrade now / Skip" menu when the installed Next.js has a known
+# vulnerability. With the service stopped that would hang the deploy until someone presses a key, and
+# "Upgrade now" would change package.json and the lockfile on the server. CI=1 (for this step only)
+# and stdin from /dev/null keep the build non-interactive.
+build_app() {
+  CI=1 npm run build </dev/null
 }
 
 # Before the stop: the database must exist and be non-empty, unless DEPOT_FIRST_DEPLOY=1.

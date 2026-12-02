@@ -46,7 +46,8 @@ function setup() {
     sudo: `#!/bin/sh\n[ "$1" = "-n" ] && shift\nexec "$@"\n`,
     systemctl: logged("systemctl", `[ "$1" = "is-active" ] && exit "\${INACTIVE:-0}"\n`),
     journalctl: logged("journalctl"),
-    npm: logged("npm"),
+    // The build records CI and what it reads on stdin (the test feeds "keypress" to the script).
+    npm: logged("npm", `[ "$1 $2" = "run build" ] && echo "build ci=\${CI:-} stdin=$(cat)" >> "${root}/build.log"\n`),
     git: logged(
       "git",
       `[ "$1" = "status" ] && { printf '%s' "\${DIRTY:-}"; exit 0; }\n` +
@@ -64,6 +65,7 @@ function setup() {
     spawnSync("sh", [join(root, "scripts", "deploy.sh")], {
       cwd: tmpdir(),
       encoding: "utf8",
+      input: "keypress\n",
       env: {
         NODE_ENV: "test",
         PATH: `${bin}:${process.env.PATH}`,
@@ -104,6 +106,13 @@ describe("scripts/deploy.sh", () => {
     expect(predeploys()).toHaveLength(1);
     expect(readFileSync(join(backups, predeploys()[0]), "utf8")).toBe("sqlite");
     expect(result.stdout).toContain("Login gate live");
+  });
+
+  it("builds non-interactively: CI=1 for the build only and stdin from /dev/null", () => {
+    const { root, run, calls } = setup();
+    expect(run().status).toBe(0);
+    expect(readFileSync(join(root, "build.log"), "utf8")).toBe("build ci=1 stdin=\n");
+    expect(calls().filter((line) => line.startsWith("npm ")).map((line) => line.split(" | ")[0])).toEqual(["npm ci", "npm run build"]);
   });
 
   it("refuses a checkout with local changes before stopping anything", () => {
